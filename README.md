@@ -55,7 +55,37 @@ docker compose logs -f
 | `accounts.<名称>` | `access_key_id`、`access_key_secret`、`site`（`international` 或 `china`） |
 | `instances[]` | `name`（唯一备注）、`account`、`region`、`instance_id`、`traffic_limit_gib`（阈值；内地建议 18，香港及境外建议 180）、可选 `resource_group_id`、`enabled` |
 
-AccessKey 需要以下权限：`ListCdtInternetTraffic`、`DescribeInstances`、`StartInstance`、`StopInstance`、`RebootInstance`、`QueryInstanceBill`、`QueryBillOverview`、`QueryAccountBalance`。建议使用只授予这些权限的 RAM 用户。
+### 创建最小权限的 AccessKey
+
+建议为每个阿里云账号单独创建一个 RAM 用户，只授予程序需要的权限。RAM 控制台地址：中国站为 `ram.console.aliyun.com`，国际站为 `ram.console.alibabacloud.com`。
+
+1. 打开 **权限管理 → 权限策略 → 创建权限策略 → 脚本编辑**，粘贴下面的内容，名称填 `cdt-monitor`：
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": [
+           "cdt:ListCdtInternetTraffic",
+           "ecs:DescribeInstances",
+           "ecs:StartInstance",
+           "ecs:StopInstance",
+           "ecs:RebootInstance",
+           "bssapi:QueryInstanceBill",
+           "bssapi:QueryBillOverview",
+           "bssapi:QueryAccountBalance"
+         ],
+         "Resource": "*"
+       }
+     ]
+   }
+   ```
+
+2. 打开 **身份管理 → 用户 → 创建用户**，访问方式只勾选“使用永久 AccessKey 访问”。创建后保存 AccessKey ID 和 Secret（Secret 只显示一次）。
+3. 在该用户上点击 **添加权限**，选择自定义策略 `cdt-monitor`。
+4. 把 AccessKey 填入 `config.json` 后，在 Telegram 发送 `/status` 验证。
 
 ## Telegram 命令
 
