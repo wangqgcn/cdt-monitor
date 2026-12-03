@@ -1,5 +1,5 @@
-"""The README deployment steps embed docker-compose.yml and config.example.json for copy-paste;
-keep those copies identical to the files in the repository."""
+"""The README deployment steps download docker-compose.yml and config.example.json from the
+repository; make sure those links point at real files and the config template is valid."""
 import json
 import re
 from pathlib import Path
@@ -8,19 +8,21 @@ from cdt_monitor.config import parse
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / 'README.md').read_text(encoding='utf-8')
+RAW = 'https://raw.githubusercontent.com/wangqgcn/cdt-monitor/main/'
 
 
-def heredoc(target: str) -> str:
-    match = re.search(rf"cat > {re.escape(target)} <<'EOF'\n(.*?\n)EOF\n", README, re.S)
-    assert match, f'README 中缺少生成 {target} 的 heredoc'
-    return match.group(1)
+def downloads() -> dict[str, str]:
+    """Map of local target -> repository file for every `curl -fsSLo <target> <raw url>` in the README."""
+    found = re.findall(rf'curl -fsSLo (\S+) {re.escape(RAW)}(\S+)', README)
+    return dict(found)
 
 
-def test_readme_compose_matches_repository_file():
-    assert heredoc('docker-compose.yml') == (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
+def test_readme_downloads_existing_repository_files():
+    files = downloads()
+    assert files == {'docker-compose.yml': 'docker-compose.yml', 'config/config.json': 'config.example.json'}
+    for source in files.values():
+        assert (ROOT / source).is_file(), f'README 下载的 {source} 在仓库中不存在'
 
 
-def test_readme_config_template_matches_example_and_is_valid():
-    template = json.loads(heredoc('config/config.json'))
-    assert template == json.loads((ROOT / 'config.example.json').read_text(encoding='utf-8'))
-    parse(template)
+def test_config_template_is_valid():
+    parse(json.loads((ROOT / 'config.example.json').read_text(encoding='utf-8')))
