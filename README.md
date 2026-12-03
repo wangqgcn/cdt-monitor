@@ -2,33 +2,35 @@
 
 阿里云 ECS + CDT 流量监控 Bot：按地域统计 CDT 公网流量，超过阈值自动关机、低于阈值自动开机，每日推送状态和账单，并可通过 Telegram 远程控制实例。
 
-镜像为 `ghcr.io/wangqgcn/cdt-monitor:latest`（amd64 / arm64）。部署不需要源码，也不开放任何端口。
-
 ## 部署
 
 在服务器上以 root 执行：
 
-```bash
-# 1. 安装 Docker（已安装可跳过）
-curl -fsSL https://get.docker.com | sh
+### 下载 compose 文件和配置模板
 
-# 2. 下载 compose 文件和配置模板
+```bash
 mkdir -p /opt/cdt-monitor/config /opt/cdt-monitor/data && cd /opt/cdt-monitor
 curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/wangqgcn/cdt-monitor/main/docker-compose.yml
 curl -fsSLo config/config.json https://raw.githubusercontent.com/wangqgcn/cdt-monitor/main/config.example.json
+```
 
-# 3. 修改配置：填入 Bot Token、AccessKey、实例，删掉用不到的示例
-vi config/config.json
+### 修改配置：填入 Bot Token、AccessKey、实例，删掉用不到的示例
+```bash
+nano config/config.json
 chmod 600 config/config.json && chown -R 1000:1000 config data
+```
 
-# 4. 校验并启动
+### 校验并启动
+```bash
 docker compose run --rm cdt-monitor check
 docker compose up -d
 ```
 
-启动后执行 `docker compose logs -f`，日志中出现类似 `[香港] 流量安全（12.34/180.00 GiB）` 的内容，再在 Telegram 发送 `/status`，能正常返回就说明部署成功。
-
-> 同一个 Bot Token、同一组实例只能在一处运行。从旧版脚本迁移时，先在旧服务器执行 `sh /root/install-aliyun-monitor.sh stop`。
+### 日志
+```bash
+docker compose logs -f
+```
+日志中出现类似 `[香港] 流量安全（12.34/180.00 GiB）` 的内容，再在 Telegram 发送 `/status`，能正常返回就说明部署成功。
 
 ## 工作方式
 
