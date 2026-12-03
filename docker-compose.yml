@@ -1,9 +1,6 @@
 services:
   cdt-monitor:
-    # 默认本地构建；使用 GHCR 镜像时在 .env 中设置
-    # CDT_MONITOR_IMAGE=ghcr.io/<owner>/cdt-monitor:latest
-    image: ${CDT_MONITOR_IMAGE:-cdt-monitor:latest}
-    build: .
+    image: ${CDT_MONITOR_IMAGE:-ghcr.io/wangqgcn/cdt-monitor:latest}
     container_name: cdt-monitor
     restart: unless-stopped
     init: true

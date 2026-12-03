@@ -2,9 +2,9 @@
 
 阿里云 ECS + CDT 流量监控 Bot：按地域统计 CDT 公网流量，超过阈值自动关机止损、低于阈值自动开机，每日推送状态与账单汇报，并通过 Telegram Bot 远程控制实例。
 
-以 Docker 容器运行，用 `docker compose` 部署；配置是一份手工编写的 `config.json`，运行状态单独保存在 `data/` 目录。
-
-镜像基于 `python:3.12-alpine`，运行时只依赖 `requests` 和 `tzdata`（阿里云 API 签名用标准库实现，不引入 `aliyun-python-sdk-core` 及其 `cryptography` 依赖），预计解压后约 55–60 MB、拉取约 20 MB，实际以 GitHub Actions 构建结果为准。
+- 以 Docker 容器运行，镜像 `ghcr.io/wangqgcn/cdt-monitor:latest`，支持 amd64 / arm64，拉取约 20 MB。
+- 部署时**不需要下载源码**：照着下面的步骤，把页面上的文本复制到服务器终端执行即可。
+- 配置是一份手工编写的 `config.json`，运行状态单独保存在 `data/` 目录；不需要开放任何端口。
 
 ## 默认行为
 
@@ -23,67 +23,149 @@
 
 实例启用监控、查询成功且流量低于阈值时，程序会尝试启动处于 `Stopped` 状态的实例；达到阈值时会尝试停止运行中的实例（`ForceStop=false`，不强制关机、不删除、不改计费方式）。启动能否成功取决于云端资源及接口结果，不能恢复已删除的实例。
 
-## 快速开始
+## 部署
 
-需要 Docker 和 Docker Compose v2。
+以下命令都在服务器上以 root 执行，按顺序逐段复制即可。
 
-### 1. 准备部署目录
-
-```bash
-git clone <本仓库地址> cdt-monitor
-```
+### 1. 安装 Docker（已安装可跳过）
 
 ```bash
-cd cdt-monitor
+curl -fsSL https://get.docker.com | sh
 ```
+
+需要 Docker Compose v2（`docker compose version` 能输出版本号即可，上面的脚本已包含）。
+
+### 2. 创建部署目录
 
 ```bash
-mkdir -p config data
+mkdir -p /opt/cdt-monitor/config /opt/cdt-monitor/data && cd /opt/cdt-monitor
 ```
+
+后续命令都在 `/opt/cdt-monitor` 目录下执行。
+
+### 3. 创建 docker-compose.yml
+
+整段复制执行：
 
 ```bash
-cp config.example.json config/config.json
+cat > docker-compose.yml <<'EOF'
+services:
+  cdt-monitor:
+    image: ${CDT_MONITOR_IMAGE:-ghcr.io/wangqgcn/cdt-monitor:latest}
+    container_name: cdt-monitor
+    restart: unless-stopped
+    init: true
+    # 需与 ./config、./data 的属主一致：chown -R 1000:1000 config data
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # environment:
+    #   HTTPS_PROXY: http://127.0.0.1:7890   # 服务器无法直连 Telegram 时使用
+    #   NO_PROXY: .aliyuncs.com               # 阿里云 API 不走代理
+    volumes:
+      - ./config:/config:ro   # config.json：手工维护，程序只读
+      - ./data:/data          # 运行状态：暂停标记、定时计划、巡检状态、Bot 游标
+    stop_grace_period: 2m     # 等待进行中的开关机请求完成
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+EOF
 ```
 
-> 使用 GHCR 预构建镜像时，服务器上只需要 `docker-compose.yml`、`config/`、`data/` 三样东西，见[使用 GHCR 镜像](#使用-ghcr-镜像)。
+### 4. 创建 config.json
 
-### 2. 编写 config.json
+先整段复制执行，生成配置模板：
+
+```bash
+cat > config/config.json <<'EOF'
+{
+  "_comment": "以下划线开头的字段是注释，会被忽略。复制为 config/config.json 后按实际情况修改。",
+  "telegram": {
+    "bot_token": "123456789:REPLACE_WITH_YOUR_BOT_TOKEN",
+    "chat_id": -1001234567890,
+    "admin_users": [123456789]
+  },
+  "bark": {
+    "url": ""
+  },
+  "settings": {
+    "timezone": "Asia/Shanghai",
+    "monitor_interval_seconds": 120,
+    "report_time": "09:00",
+    "log_level": "INFO"
+  },
+  "accounts": {
+    "intl": {
+      "access_key_id": "LTAI_REPLACE_ME",
+      "access_key_secret": "REPLACE_ME",
+      "site": "international"
+    },
+    "cn": {
+      "access_key_id": "LTAI_REPLACE_ME_TOO",
+      "access_key_secret": "REPLACE_ME_TOO",
+      "site": "china"
+    }
+  },
+  "instances": [
+    {
+      "name": "香港",
+      "account": "intl",
+      "region": "cn-hongkong",
+      "instance_id": "i-REPLACEHK",
+      "traffic_limit_gib": 180,
+      "resource_group_id": "",
+      "enabled": true
+    },
+    {
+      "name": "上海",
+      "account": "cn",
+      "region": "cn-shanghai",
+      "instance_id": "i-REPLACESH",
+      "traffic_limit_gib": 18,
+      "enabled": true
+    }
+  ]
+}
+EOF
+```
+
+再把模板里的示例值换成你自己的（字段含义见 [config.json 说明](#configjson-说明)）。模板里有国际站、中国站两个账号和两台实例，用不到的整段删掉即可：
 
 ```bash
 vi config/config.json
 ```
 
-字段说明见下一节。改完后收紧权限，并把属主交给容器内的运行用户（uid 1000）：
+> 也可以先把上面的模板复制到本地编辑器改好，再替换 `cat` 与 `EOF` 之间的内容后执行，省去在服务器上编辑。
+
+### 5. 设置文件权限
+
+`config.json` 含 AccessKey 和 Bot Token，只允许容器内的运行用户（uid 1000）读取：
 
 ```bash
-chmod 600 config/config.json
+chmod 600 config/config.json && chown -R 1000:1000 config data
 ```
 
-```bash
-sudo chown -R 1000:1000 config data
-```
+### 6. 校验配置
 
-`config.json` 含 AccessKey 和 Bot Token，不要提交到 Git（`.gitignore` 已忽略 `config/` 和 `data/`），也不要公开分享。
-
-### 3. 校验配置（不调用云 API、不发送通知）
+首次执行会自动拉取镜像。只检查配置格式，不调用云 API、不发送通知：
 
 ```bash
 docker compose run --rm cdt-monitor check
 ```
 
-通过时会列出每台实例的账号、地域、阈值和监控状态；失败时会指出具体字段，例如 `instances[1].account 引用了不存在的账号：cn`。
+通过时会列出每台实例的账号、地域、阈值和监控状态；失败时会指出具体字段，例如 `instances[1].account 引用了不存在的账号：cn`，按提示修改后再次执行。
 
-`check` 只验证本机配置和状态文件，不能验证密钥权限、网络连通或余额接口权限。
+`check` 不能验证密钥权限、网络连通或余额接口权限，这些在启动后确认。
 
-### 4. 启动
+### 7. 启动
 
-同一个 Bot Token、同一组实例只能在一处运行。如果是从旧版脚本迁移，先在旧服务器执行 `sh install-aliyun-monitor.sh stop`。
+同一个 Bot Token、同一组实例只能在一处运行。如果是从旧版脚本迁移，先在旧服务器执行 `sh /root/install-aliyun-monitor.sh stop`，见[从旧版脚本迁移](#从旧版脚本迁移)。
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
-### 5. 确认运行正常
+### 8. 确认运行正常
 
 ```bash
 docker compose ps
@@ -93,11 +175,45 @@ docker compose ps
 docker compose logs -f --tail 100
 ```
 
-启动约 10 秒后日志中应出现每台实例的巡检结果，如 `[香港] 流量安全（12.34/180.00 GiB），实例运行中`。容器运行、健康检查为 healthy，不等于云 API 权限和网络已通过；请在 Telegram 发送 `/status` 确认实际查询成功。
+启动约 10 秒后日志中应出现每台实例的巡检结果，如 `[香港] 流量安全（12.34/180.00 GiB），实例运行中`，按 `Ctrl+C` 退出日志。容器健康检查显示 healthy 不等于云 API 权限和网络已通过；请在 Telegram 发送 `/status` 确认实际查询成功。
+
+## 升级
+
+```bash
+cd /opt/cdt-monitor && docker compose pull && docker compose up -d
+```
+
+`config/` 和 `data/` 不受影响。需要固定版本时，把 `docker-compose.yml` 中的 `latest` 换成具体标签，例如 `sha-d650209`；发布 `v1.2.3` 标签后也可以用 `1.2.3`、`1.2`。
+
+## 从旧版脚本迁移
+
+1. 在旧服务器停用旧监控，避免两套程序同时控制同一组实例：
+
+   ```bash
+   sh /root/install-aliyun-monitor.sh stop
+   ```
+
+2. 按下表把旧的 `/opt/scripts/config.json` 改写成新格式，然后按上面的部署步骤操作：
+
+   | 旧版 `/opt/scripts/config.json` | 新版 `config/config.json` |
+   | --- | --- |
+   | 顶层 `admin_users` | 移到 `telegram.admin_users` |
+   | `telegram.chat_id`（字符串） | `telegram.chat_id`（数字） |
+   | `bark.bark_url` | `bark.url` |
+   | `users[].ak` / `sk` | 放进 `accounts.<账号名>.access_key_id` / `access_key_secret`，实例里用 `account` 引用账号名 |
+   | `bill_endpoint` 为 `business.ap-southeast-1.aliyuncs.com` | 账号里写 `"site": "international"` |
+   | `bill_endpoint` 为 `business.aliyuncs.com` | 账号里写 `"site": "china"` |
+   | `users[]` | `instances[]` |
+   | `traffic_limit` | `traffic_limit_gib` |
+   | `resgroup` | `resource_group_id` |
+   | `paused` / `disabled` | 删除；要停用实例写 `"enabled": false` |
+   | `currency` / `quota` | 删除（新版会报“未知字段”） |
+
+3. 旧版的定时计划和暂停状态不会自动迁移，启动后在 Telegram 用 `/timer_add`、`/pause` 重新设置。
 
 ## config.json 说明
 
-完整示例见 [config.example.json](config.example.json)。以 `_` 开头的字段视为注释并被忽略；其他未知字段会报错，避免拼写错误被静默忽略（例如把 `enabled` 写成 `enable`）。
+以 `_` 开头的字段视为注释并被忽略；其他未知字段会报错，避免拼写错误被静默忽略（例如把 `enabled` 写成 `enable`）。
 
 ### telegram（必填）
 
@@ -169,13 +285,14 @@ docker compose exec cdt-monitor cdt-monitor check
 | `bot_cursor.json` | Telegram 更新游标，避免重启后重复执行命令 |
 | `locks/` | 巡检、Bot、定时计划之间的互斥锁 |
 
-实例是否自动巡检 = `config.json` 中 `enabled` 为 `true` **且** `instances.json` 中未暂停。迁移服务器时把 `config/` 和 `data/` 一起复制即可保留暂停状态和定时计划。
+实例是否自动巡检 = `config.json` 中 `enabled` 为 `true` **且** `instances.json` 中未暂停。迁移服务器时把整个 `/opt/cdt-monitor` 目录复制过去即可保留暂停状态和定时计划。
 
 ## 常用运维命令
 
+均在 `/opt/cdt-monitor` 目录下执行。
+
 | 操作 | 命令 |
 | --- | --- |
-| 启动 / 更新后重建 | `docker compose up -d --build` |
 | 停用整套监控 | `docker compose stop` |
 | 重新启用 | `docker compose start` |
 | 查看状态 | `docker compose ps` |
@@ -184,7 +301,7 @@ docker compose exec cdt-monitor cdt-monitor check
 | 立即发送一次日报 | `docker compose exec cdt-monitor cdt-monitor report` |
 | 立即执行一次巡检 | `docker compose exec cdt-monitor cdt-monitor monitor` |
 | 立即执行到期的定时计划 | `docker compose exec cdt-monitor cdt-monitor timers` |
-| 彻底删除容器 | `docker compose down`（`config/`、`data/` 保留） |
+| 删除容器 | `docker compose down`（`config/`、`data/` 保留） |
 
 - `docker compose stop` 会等待进行中的开关机请求完成（最多 2 分钟）再退出；已提交给云端的异步操作不会撤回。
 - 手动 `report` 会实际发送日报，不受每日发送标记限制。
@@ -198,32 +315,7 @@ docker compose exec cdt-monitor cdt-monitor check
 
 ### 网络代理
 
-服务器无法直连 Telegram 时，在 `docker-compose.yml` 中取消 `environment` 的注释，设置 `HTTPS_PROXY`。代理对容器内所有 HTTPS 请求生效，用 `NO_PROXY: .aliyuncs.com` 让阿里云 API 直连。
-
-## 使用 GHCR 镜像
-
-仓库推送到 GitHub 后，`.github/workflows/docker.yml` 会在推送 `main` 分支或 `v*` 标签时先跑测试，再构建 `linux/amd64`、`linux/arm64` 镜像并推送到 `ghcr.io/<owner>/cdt-monitor`：
-
-| 触发 | 镜像标签 |
-| --- | --- |
-| 推送 `main` | `latest`、`sha-<短提交号>` |
-| 推送标签 `v1.2.3` | `1.2.3`、`1.2`、`sha-<短提交号>` |
-
-服务器上无需源码，只要 `docker-compose.yml`、`config/`、`data/`，并在同目录创建 `.env`：
-
-```bash
-echo 'CDT_MONITOR_IMAGE=ghcr.io/<owner>/cdt-monitor:latest' > .env
-```
-
-```bash
-docker compose pull
-```
-
-```bash
-docker compose up -d
-```
-
-GHCR 包默认私有：在 GitHub 的 Packages 设置中改为 Public，或先在服务器执行 `docker login ghcr.io`。
+服务器无法直连 Telegram 时，编辑 `docker-compose.yml`，去掉 `environment` 三行开头的 `#` 并填写代理地址，然后执行 `docker compose up -d`。代理对容器内所有 HTTPS 请求生效，`NO_PROXY: .aliyuncs.com` 让阿里云 API 直连。
 
 ## Telegram 命令
 
@@ -278,7 +370,7 @@ GHCR 包默认私有：在 GitHub 的 Packages 设置中改为 Public，或先�
 
 ## 安全说明
 
-- 容器以非 root 用户（uid 1000）运行，`config/` 只读挂载。
+- 容器以非 root 用户（uid 1000）运行，`config/` 只读挂载，不监听任何端口。
 - 阿里云 API 使用 RPC 签名 V1（HMAC-SHA1），参数放在 HTTPS POST 请求体中，AccessKeyId 和签名不会出现在 URL 里。
 - 日志和 Telegram 消息只包含错误码，不输出 AccessKey、签名、Bot Token 或接口返回的原始错误信息。
 - Bot 启动时若发现该 Token 已设置 Webhook 会拒绝轮询，避免抢占另一套部署；Telegram 游标先持久化再处理，进程崩溃后不会重放开关机命令；超过 2 分钟的旧消息会被忽略。
@@ -287,12 +379,14 @@ GHCR 包默认私有：在 GitHub 的 Packages 设置中改为 Public，或先�
 
 ## 开发
 
+以下内容仅修改代码时需要，部署不需要。
+
 ```bash
-python3 -m venv .venv
+git clone https://github.com/wangqgcn/cdt-monitor.git && cd cdt-monitor
 ```
 
 ```bash
-.venv/bin/pip install -e '.[dev]'
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 ```
 
 ```bash
@@ -305,9 +399,30 @@ python3 -m venv .venv
 CDT_CONFIG=./config/config.json CDT_DATA_DIR=./data .venv/bin/cdt-monitor check
 ```
 
-代码结构（`src/cdt_monitor/`）：
+本地构建镜像并用它启动（`CDT_MONITOR_IMAGE` 覆盖 `docker-compose.yml` 中的默认镜像）：
 
-| 模块 | 职责 |
+```bash
+docker build -t cdt-monitor:dev .
+```
+
+```bash
+CDT_MONITOR_IMAGE=cdt-monitor:dev docker compose up -d
+```
+
+`docker-compose.yml` 与 `config.example.json` 是 README 部署步骤中两段模板的原件，修改时需同步更新 README，`tests/test_readme.py` 会检查两者一致。
+
+### 镜像发布
+
+`.github/workflows/docker.yml` 先运行测试，再构建 `linux/amd64`、`linux/arm64` 镜像推送到 `ghcr.io/wangqgcn/cdt-monitor`：
+
+| 触发 | 镜像标签 |
+| --- | --- |
+| 推送 `main` | `latest`、`sha-<短提交号>` |
+| 推送标签 `v1.2.3` | `1.2.3`、`1.2`、`sha-<短提交号>` |
+
+### 代码结构
+
+| 模块（`src/cdt_monitor/`） | 职责 |
 | --- | --- |
 | `config.py` | `config.json` 模型、校验、热加载 |
 | `storage.py` | 路径、原子写 JSON、文件锁、心跳 |
