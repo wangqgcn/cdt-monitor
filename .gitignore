@@ -1,0 +1,18 @@
+# 部署目录：config.json 含 AccessKey 和 Bot Token，绝不能提交
+config/
+data/
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store

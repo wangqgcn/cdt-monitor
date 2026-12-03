@@ -1,0 +1,48 @@
+{
+  "_comment": "以下划线开头的字段是注释，会被忽略。复制为 config/config.json 后按实际情况修改。",
+  "telegram": {
+    "bot_token": "123456789:REPLACE_WITH_YOUR_BOT_TOKEN",
+    "chat_id": -1001234567890,
+    "admin_users": [123456789]
+  },
+  "bark": {
+    "url": ""
+  },
+  "settings": {
+    "timezone": "Asia/Shanghai",
+    "monitor_interval_seconds": 120,
+    "report_time": "09:00",
+    "log_level": "INFO"
+  },
+  "accounts": {
+    "intl": {
+      "access_key_id": "LTAI_REPLACE_ME",
+      "access_key_secret": "REPLACE_ME",
+      "site": "international"
+    },
+    "cn": {
+      "access_key_id": "LTAI_REPLACE_ME_TOO",
+      "access_key_secret": "REPLACE_ME_TOO",
+      "site": "china"
+    }
+  },
+  "instances": [
+    {
+      "name": "香港",
+      "account": "intl",
+      "region": "cn-hongkong",
+      "instance_id": "i-REPLACEHK",
+      "traffic_limit_gib": 180,
+      "resource_group_id": "",
+      "enabled": true
+    },
+    {
+      "name": "上海",
+      "account": "cn",
+      "region": "cn-shanghai",
+      "instance_id": "i-REPLACESH",
+      "traffic_limit_gib": 18,
+      "enabled": true
+    }
+  ]
+}
