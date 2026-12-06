@@ -16,7 +16,7 @@
    - 部署页面会要求填写 `CONFIG`：粘贴整个 `config.json` 的内容（格式见 [config.example.json](config.example.json) 和下文的[配置](#配置)说明）。暂时没准备好可以先填 `{}`，后面再改。
    - 你也可以 fork 本仓库，再在 Cloudflare 控制台的 **Workers & Pages → Create application → GitHub** 中选择 fork 出来的仓库，Worker 名称保持 `cdt-monitor`（要和 `wrangler.jsonc` 一致），部署后在第 2 步添加 `CONFIG`。
 2. **填写或修改配置**：在 Cloudflare 控制台打开 **Workers & Pages → cdt-monitor → Settings → Variables and Secrets**，添加或编辑 `CONFIG`（类型选 Secret），粘贴 `config.json` 的内容后保存。
-3. **把 Bot 接到 Worker**：在浏览器打开 `https://cdt-monitor.<你的子域>.workers.dev/setup`（Worker 地址可以在控制台的 Worker 概览页看到），输入 Bot Token 并提交。页面会校验 `CONFIG`，如果有字段写错会指出是哪一个；校验通过后自动设置 Telegram Webhook 并注册命令菜单。
+3. **把 Bot 接到 Worker**：在浏览器打开 `https://cdt-monitor.<你的子域>.workers.dev/setup`（Worker 地址可以在控制台的 Worker 概览页看到），输入 Bot Token 并提交。页面会校验 `CONFIG`，如果有字段写错会指出是哪一个；校验通过后自动设置 Telegram Webhook 并注册命令菜单，同时显示程序所在的 Cloudflare 机房和当前出口 IP。
 4. **验证**：在 Telegram 发送 `/status`，能正常返回就说明部署成功。运行日志在控制台的 **Worker → Logs** 中查看。
 
 之后在控制台保存 `CONFIG` 就会生效，不需要重新部署代码；改完建议打开 `/setup` 提交一次做校验。更换 Bot Token 后必须再提交一次 `/setup`。
@@ -70,6 +70,7 @@ Webhook 的校验密钥由 Bot Token 派生，不需要另外配置。
 - 每天 `report_time` 推送实例状态、当月账单和余额，失败时在 10 分钟窗口内最多重试 3 次。
 - 同一账号、同一地域的实例共享该地域的流量值。
 - 所有运行状态（暂停标记、定时计划、巡检状态、待确认的操作）保存在一个 Durable Object 中，开关机操作在其中串行执行。
+- 这个 Durable Object 首次创建时会放在亚太地区，离阿里云更近，之后位置固定不变。所在机房和当前出口 IP 可以在 `/setup` 提交后的结果页看到；出口 IP 是 Cloudflare 共享的，会变化。
 - 阈值只是止损设置，不代表免费额度，计费请以阿里云控制台为准。CDT 数据可能会延迟更新。
 
 ## 配置

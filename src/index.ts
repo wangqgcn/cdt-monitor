@@ -14,6 +14,7 @@ import { type TgUpdate, handleUpdate, UPDATE_KEY } from './bot.ts';
 import { botId, type Config, loadConfig } from './config.ts';
 import type { Ctx } from './context.ts';
 import { safeError } from './errors.ts';
+import { type Location, locate } from './location.ts';
 import { createLogger } from './log.ts';
 import { runMonitor } from './monitor.ts';
 import { createNotifier, safeEqual, webhookSecret } from './notifier.ts';
@@ -97,6 +98,11 @@ export class CdtMonitor extends DurableObject<Env> {
     await this.exclusive('report', (ctx) => scheduledReport(ctx));
   }
 
+  /** Data center and current egress IP of this object (for the /setup page). */
+  async location(): Promise<Location> {
+    return locate();
+  }
+
   async handleUpdate(update: TgUpdate): Promise<void> {
     try {
       const ctx = this.context();
@@ -115,8 +121,12 @@ export class CdtMonitor extends DurableObject<Env> {
   }
 }
 
+/**
+ * The single object holding all state. The location hint only matters when the object is first
+ * created: Asia-Pacific keeps it close to Alibaba Cloud. An existing object never moves.
+ */
 function stub(env: Env) {
-  return env.MONITOR.get(env.MONITOR.idFromName('main'));
+  return env.MONITOR.get(env.MONITOR.idFromName('main'), { locationHint: 'apac' });
 }
 
 export default {
@@ -128,7 +138,7 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === SETUP_PATH) return handleSetup(request, env.CONFIG);
+    if (url.pathname === SETUP_PATH) return handleSetup(request, env.CONFIG, fetch, () => stub(env).location());
     if (url.pathname === '/') return Response.redirect(new URL(SETUP_PATH, url).toString(), 302);
     if (url.pathname !== WEBHOOK_PATH) return new Response('Not Found', { status: 404 });
     if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });

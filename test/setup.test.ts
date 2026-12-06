@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { webhookSecret } from '../src/notifier.ts';
+import { coloName, parseTrace } from '../src/location.ts';
 import { escapeHtml, handleSetup } from '../src/setup.ts';
 import { sample } from './helpers.ts';
 
@@ -92,6 +93,30 @@ describe('/setup', () => {
     const res = await handleSetup(post(TOKEN), CONFIG, fn);
     expect(res.status).toBe(502);
     expect(await res.text()).toContain('Telegram setWebhook 被拒绝（401 Unauthorized）');
+  });
+
+  it('shows where the Durable Object runs, only after the token check', async () => {
+    let asked = 0;
+    const locateFn = async () => { asked++; return { colo: 'NRT', country: 'JP', ip: '203.0.113.7' }; };
+    expect((await handleSetup(post('123456:wrong'), CONFIG, telegramStub().fn, locateFn)).status).toBe(403);
+    expect(asked).toBe(0);
+    const html = await (await handleSetup(post(TOKEN), CONFIG, telegramStub().fn, locateFn)).text();
+    expect(html).toContain('机房 <code>NRT（东京）</code>');
+    expect(html).toContain('出口 IP <code>203.0.113.7</code>（JP）');
+  });
+
+  it('still succeeds when the location lookup fails', async () => {
+    const locateFn = async () => { throw new TypeError('network'); };
+    const res = await handleSetup(post(TOKEN), CONFIG, telegramStub().fn, locateFn);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('运行位置查询失败（TypeError）');
+  });
+
+  it('parses the trace endpoint', () => {
+    const loc = parseTrace('fl=1\nh=www.cloudflare.com\nip=2001:db8::1\nts=1\ncolo=HKG\nloc=HK\ntls=TLSv1.3\n');
+    expect(loc).toEqual({ colo: 'HKG', country: 'HK', ip: '2001:db8::1' });
+    expect(coloName('HKG')).toBe('HKG（香港）');
+    expect(coloName('XYZ')).toBe('XYZ');
   });
 
   it('escapes HTML', () => {

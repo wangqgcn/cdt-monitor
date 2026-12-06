@@ -7,6 +7,7 @@
  */
 import { loadConfig } from './config.ts';
 import { AppError, safeError } from './errors.ts';
+import { coloName, type Location } from './location.ts';
 import { safeEqual } from './notifier.ts';
 import { describeConfig, registerWebhook } from './webhook.ts';
 
@@ -60,12 +61,28 @@ const FORM = `<form method="post" action="${SETUP_PATH}">
 
 const INTRO = `<p>提交后会做三件事：校验 Cloudflare 上的 <code>CONFIG</code> secret；把 Telegram Bot 的 Webhook 指向当前 Worker；注册 Bot 的命令菜单。修改配置或更换 Bot Token 后，可以再次提交。</p>`;
 
-function error(message: string, status: number): Response {
-  return page(`<div class="err"><p>${escapeHtml(message)}</p></div>${FORM}`, status);
+function error(message: string, status: number, extraHtml = ''): Response {
+  return page(`<div class="err"><p>${escapeHtml(message)}</p></div>${extraHtml}${FORM}`, status);
 }
 
+async function locationHtml(locateFn?: () => Promise<Location>): Promise<string> {
+  if (!locateFn) return '';
+  try {
+    const loc = await locateFn();
+    return `<p>📍 运行位置：机房 <code>${escapeHtml(coloName(loc.colo))}</code>，当前出口 IP <code>${escapeHtml(loc.ip || '未知')}</code>`
+      + `${loc.country ? `（${escapeHtml(loc.country)}）` : ''}。出口 IP 会变化，阿里云 RAM 策略中不要限制来源 IP。</p>`;
+  } catch (e) {
+    return `<p>📍 运行位置查询失败（${escapeHtml(safeError(e))}）。</p>`;
+  }
+}
+
+/**
+ * locateFn reports where the Durable Object runs; it is only called after the token check,
+ * since the egress IP is not for anonymous visitors.
+ */
 export async function handleSetup(request: Request, configText: string | undefined,
-                                  fetchImpl: typeof fetch = fetch): Promise<Response> {
+                                  fetchImpl: typeof fetch = fetch,
+                                  locateFn?: () => Promise<Location>): Promise<Response> {
   if (request.method === 'GET' || request.method === 'HEAD') return page(INTRO + FORM);
   if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, POST' } });
 
@@ -85,12 +102,17 @@ export async function handleSetup(request: Request, configText: string | undefin
   }
   if (!token || !safeEqual(token, cfg.botToken)) return error('Bot Token 不正确。', 403);
 
-  let info;
-  try {
-    info = await registerWebhook(cfg.botToken, origin, fetchImpl);
-  } catch (e) {
-    return error(`设置 Webhook 失败：${e instanceof AppError ? e.message : safeError(e)}`, 502);
+  const [result, where] = await Promise.all([
+    registerWebhook(cfg.botToken, origin, fetchImpl).then(
+      (info) => ({ info }),
+      (failure: unknown) => ({ failure })),
+    locationHtml(locateFn),
+  ]);
+  if ('failure' in result) {
+    const f = result.failure;
+    return error(`设置 Webhook 失败：${f instanceof AppError ? f.message : safeError(f)}`, 502, where);
   }
+  const { info } = result;
 
   const [summary, ...details] = describeConfig(cfg);
   return page(`<div class="ok">
@@ -99,5 +121,6 @@ export async function handleSetup(request: Request, configText: string | undefin
   <p>✅ Webhook 已设置：<code>${escapeHtml(info.url)}</code>（待处理 ${info.pendingUpdateCount} 条）</p>
   ${info.lastErrorMessage ? `<p>Telegram 最近一次投递错误：${escapeHtml(info.lastErrorMessage)}</p>` : ''}
 </div>
+${where}
 <p>现在在 Telegram 里给 Bot 发送 <code>/status</code> 验证。巡检和日报由 Cron 每分钟自动触发，日志可以在 Cloudflare 控制台的 Worker → Logs 中查看。</p>`);
 }
