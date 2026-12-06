@@ -23,5 +23,12 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "CONFIG": {
+        "description": "整个 `config.json` 的内容（JSON，可以压缩成一行），格式参照仓库里的 [config.example.json](https://github.com/wangqgcn/cdt-monitor/blob/main/config.example.json)。暂时没准备好可以先填 `{}`，部署后在 Worker → Settings → Variables and Secrets 中修改，再打开 `https://<Worker 地址>/setup` 完成设置。"
+      }
+    }
   }
 }

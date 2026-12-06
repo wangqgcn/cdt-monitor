@@ -2,6 +2,7 @@
 config.json
 config/
 .dev.vars*
+!.dev.vars.example
 
 # Node / Wrangler
 node_modules/

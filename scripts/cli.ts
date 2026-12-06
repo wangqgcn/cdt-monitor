@@ -4,32 +4,20 @@
  *   node scripts/cli.ts check config.json                 validate offline, no API calls
  *   node scripts/cli.ts push-config config.json           validate, minify, upload as the CONFIG secret
  *   node scripts/cli.ts set-webhook config.json <url>     point the bot at https://<worker>/telegram
- *   node scripts/cli.ts delete-webhook config.json        stop webhook delivery (e.g. to go back to Docker)
+ *   node scripts/cli.ts delete-webhook config.json        stop webhook delivery
+ *
+ * Everything here can also be done in the browser: Cloudflare dashboard + https://<worker>/setup.
  */
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parseConfig, type Config } from '../src/config.ts';
 import { AppError } from '../src/errors.ts';
-import { telegram, webhookSecret } from '../src/notifier.ts';
+import { telegram } from '../src/notifier.ts';
+import { describeConfig, registerWebhook } from '../src/webhook.ts';
 
 /** Worker environment variables (and so secrets) are limited to 5 KB each. */
 const SECRET_LIMIT = 5 * 1024;
 
-const COMMANDS = [
-  { command: 'menu', description: '选择实例及操作' },
-  { command: 'list', description: '实例列表' },
-  { command: 'status', description: '状态、流量、账单' },
-  { command: 'start_instance', description: '检查阈值后开机并恢复监控' },
-  { command: 'stop', description: '暂停监控并关机' },
-  { command: 'reboot', description: '重启' },
-  { command: 'pause', description: '暂停自动监控' },
-  { command: 'resume', description: '恢复自动监控' },
-  { command: 'timers', description: '查看定时计划' },
-  { command: 'timer_add', description: '添加每日定时开关机' },
-  { command: 'timer_del', description: '删除定时计划' },
-  { command: 'report', description: '立即生成日报' },
-  { command: 'help', description: '帮助' },
-];
 
 function fail(message: string): never {
   console.error(`错误：${message}`);
@@ -77,14 +65,9 @@ function load(file: string | undefined): { cfg: Config; minified: string } {
 
 function check(file?: string): void {
   const { cfg, minified } = load(file);
-  console.log(`配置检查通过：${cfg.accounts.size} 个账号，${cfg.instances.length} 个实例，`
-    + `上传大小 ${Buffer.byteLength(minified)} 字节；未调用云 API。`);
-  for (const inst of cfg.instances) {
-    console.log(`  - ${inst.name}  ${inst.instanceId}  ${inst.region}  账号=${inst.account.key}`
-      + `（${inst.account.site}）  阈值=${inst.trafficLimitGib} GiB  ${inst.enabled ? '监控中' : '配置停用'}`);
-  }
-  const s = cfg.settings;
-  console.log(`  巡检间隔 ${s.monitorIntervalSeconds}s，日报 ${s.reportTime}（${s.timezone}）`);
+  const [summary, ...details] = describeConfig(cfg);
+  console.log(`配置检查通过：${summary}，上传大小 ${Buffer.byteLength(minified)} 字节；未调用云 API。`);
+  for (const line of details) console.log(`  ${line}`);
 }
 
 async function pushConfig(file?: string): Promise<void> {
@@ -99,18 +82,9 @@ async function pushConfig(file?: string): Promise<void> {
 async function setWebhook(file?: string, base?: string): Promise<void> {
   const { cfg } = load(file);
   if (!base || !/^https:\/\//.test(base)) fail('请提供 Worker 地址，例如 https://cdt-monitor.<你的子域>.workers.dev');
-  const url = base.replace(/\/+$/, '') + '/telegram';
-  await telegram(cfg.botToken, 'setWebhook', {
-    url,
-    secret_token: await webhookSecret(cfg.botToken),
-    allowed_updates: ['message', 'callback_query'],
-    // One update at a time, in order: the Worker deduplicates by increasing update_id.
-    max_connections: 1,
-  });
-  await telegram(cfg.botToken, 'setMyCommands', { commands: COMMANDS });
-  const info = (await telegram(cfg.botToken, 'getWebhookInfo', {})) as Record<string, unknown>;
-  console.log(`Webhook 已设置：${info.url}（待处理 ${info.pending_update_count ?? 0} 条）`);
-  if (info.last_error_message) console.log(`Telegram 最近一次投递错误：${info.last_error_message}`);
+  const info = await registerWebhook(cfg.botToken, base);
+  console.log(`Webhook 已设置：${info.url}（待处理 ${info.pendingUpdateCount} 条）`);
+  if (info.lastErrorMessage) console.log(`Telegram 最近一次投递错误：${info.lastErrorMessage}`);
   console.log('在 Telegram 里给 Bot 发送 /status 验证。');
 }
 

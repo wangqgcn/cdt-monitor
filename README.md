@@ -6,56 +6,56 @@
 
 ## 部署
 
-需要 Cloudflare 账号和 Node.js 22.18 或更高版本。
+有两种方式，任选其一：全程在网页上完成，或者用本地命令行。
 
-### 1. 下载代码并安装依赖
+### 方式一：网页端部署（不需要命令行）
 
-```bash
-git clone https://github.com/wangqgcn/cdt-monitor.git && cd cdt-monitor
-npm ci
-npx wrangler login
-```
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/wangqgcn/cdt-monitor)
 
-### 2. 填写配置
+1. **部署 Worker**：点击上面的按钮，用 GitHub 账号授权。Cloudflare 会把本仓库复制到你的 GitHub 账号，自动创建 Durable Object 并完成部署。
+   - 部署页面会要求填写 `CONFIG`：粘贴整个 `config.json` 的内容（格式见 [config.example.json](config.example.json) 和下文的[配置](#配置)说明）。暂时没准备好可以先填 `{}`，后面再改。
+   - 你也可以 fork 本仓库，再在 Cloudflare 控制台的 **Workers & Pages → Create application → GitHub** 中选择 fork 出来的仓库，Worker 名称保持 `cdt-monitor`（要和 `wrangler.jsonc` 一致），部署后在第 2 步添加 `CONFIG`。
+2. **填写或修改配置**：在 Cloudflare 控制台打开 **Workers & Pages → cdt-monitor → Settings → Variables and Secrets**，添加或编辑 `CONFIG`（类型选 Secret），粘贴 `config.json` 的内容后保存。
+3. **把 Bot 接到 Worker**：在浏览器打开 `https://cdt-monitor.<你的子域>.workers.dev/setup`（Worker 地址可以在控制台的 Worker 概览页看到），输入 Bot Token 并提交。页面会校验 `CONFIG`，如果有字段写错会指出是哪一个；校验通过后自动设置 Telegram Webhook 并注册命令菜单。
+4. **验证**：在 Telegram 发送 `/status`，能正常返回就说明部署成功。运行日志在控制台的 **Worker → Logs** 中查看。
 
-```bash
-cp config.example.json config.json
-```
+之后在控制台保存 `CONFIG` 就会生效，不需要重新部署代码；改完建议打开 `/setup` 提交一次做校验。更换 Bot Token 后必须再提交一次 `/setup`。
 
-编辑 `config.json`，填入 Bot Token、AccessKey、实例，删掉用不到的示例。字段说明见下文。然后离线校验：
+### 方式二：命令行部署
 
-```bash
-npm run check -- config.json
-```
+需要 Node.js 22.18 或更高版本。
 
-`config.json` 已在 `.gitignore` 中，不会被提交。
+1. 下载代码并登录 Cloudflare：
 
-### 3. 部署 Worker 并上传配置
+   ```bash
+   git clone https://github.com/wangqgcn/cdt-monitor.git && cd cdt-monitor
+   npm ci
+   npx wrangler login
+   ```
 
-```bash
-npx wrangler deploy
-npm run push-config -- config.json
-```
+2. 填写配置并离线校验。`config.json` 已在 `.gitignore` 中，不会被提交：
 
-`wrangler deploy` 结束时会打印 Worker 地址，形如 `https://cdt-monitor.<你的子域>.workers.dev`。配置以加密 secret（`CONFIG`）的形式保存在 Cloudflare 上。
+   ```bash
+   cp config.example.json config.json
+   npm run check -- config.json
+   ```
 
-### 4. 把 Bot 接到 Worker
+3. 部署 Worker 并上传配置。`wrangler deploy` 结束时会打印 Worker 地址，形如 `https://cdt-monitor.<你的子域>.workers.dev`：
 
-```bash
-npm run set-webhook -- config.json https://cdt-monitor.<你的子域>.workers.dev
-```
+   ```bash
+   npx wrangler deploy
+   npm run push-config -- config.json
+   ```
 
-这一步会设置 Telegram Webhook，并注册 Bot 的命令菜单。Webhook 的校验密钥由 Bot Token 派生，不需要另外配置。
+4. 把 Bot 接到 Worker（也可以在浏览器打开 `/setup` 完成）：
 
-### 5. 验证
+   ```bash
+   npm run set-webhook -- config.json https://cdt-monitor.<你的子域>.workers.dev
+   ```
 
-在 Telegram 发送 `/status`，能正常返回就说明部署成功。查看实时日志：
+5. 在 Telegram 发送 `/status` 验证。用 `npm run logs` 查看实时日志，出现类似 `[香港] 流量安全（12.34/180 GiB），实例运行中` 的内容，说明巡检在正常运行（默认每 2 分钟一次）。
 
-```bash
-npm run logs
-```
-
-日志中出现类似 `[香港] 流量安全（12.34/180 GiB），实例运行中` 的内容，说明巡检在正常运行（默认每 2 分钟一次）。
+Webhook 的校验密钥由 Bot Token 派生，不需要另外配置。
 
 ## 从旧的 Docker 版迁移
 
@@ -74,7 +74,7 @@ npm run logs
 
 ## 配置
 
-修改 `config.json` 后重新执行 `npm run push-config -- config.json`，立即生效。上传前会先校验，写错的配置不会被上传。以 `_` 开头的字段视为注释，上传时会被去掉。
+修改后立即生效：网页端在控制台编辑 `CONFIG` 后打开 `/setup` 提交一次即可校验；命令行执行 `npm run push-config -- config.json`，上传前会先校验，写错的配置不会被上传。以 `_` 开头的字段视为注释。
 
 | 字段 | 说明 |
 | --- | --- |
@@ -89,7 +89,7 @@ npm run logs
 | `accounts.<名称>` | `access_key_id`、`access_key_secret`、`site`（`international` 或 `china`） |
 | `instances[]` | `name`（唯一备注）、`account`、`region`、`instance_id`、`traffic_limit_gib`（阈值；内地建议 18，香港及境外建议 180）、可选 `resource_group_id`、`enabled` |
 
-去掉注释后的配置不能超过 5 KB（Workers secret 的上限），`npm run check` 会显示实际大小。
+配置不能超过 5 KB（Workers secret 的上限）。命令行上传时会自动去掉注释，`npm run check` 会显示实际大小；在控制台粘贴时可以先删掉注释字段。
 
 ### 创建最小权限的 AccessKey
 
@@ -121,7 +121,7 @@ npm run logs
 
 2. 打开 **身份管理 → 用户 → 创建用户**，访问方式只勾选“使用永久 AccessKey 访问”。创建后保存 AccessKey ID 和 Secret（Secret 只显示一次）。
 3. 在该用户上点击 **添加权限**，选择自定义策略 `cdt-monitor`。
-4. 把 AccessKey 填入 `config.json`，执行 `npm run push-config -- config.json` 后，在 Telegram 发送 `/status` 验证。
+4. 把 AccessKey 填入配置并更新 `CONFIG` 后，在 Telegram 发送 `/status` 验证。
 
 Cloudflare 的出口 IP 不固定，RAM 策略中不要用 `acs:SourceIp` 限制来源 IP。
 
@@ -145,16 +145,15 @@ Cloudflare 的出口 IP 不固定，RAM 策略中不要用 `acs:SourceIp` 限制
 
 定时关机会同时暂停监控，避免实例被立即重新拉起。定时开机前也会检查流量阈值。
 
-## 常用命令
+## 升级与维护
 
-| 操作 | 命令 |
-| --- | --- |
-| 升级 | `git pull && npm ci && npx wrangler deploy` |
-| 修改配置 | `npm run push-config -- config.json` |
-| 校验配置 | `npm run check -- config.json` |
-| 查看日志 | `npm run logs` |
-| 重新设置 Webhook | `npm run set-webhook -- config.json <Worker 地址>` |
-| 删除 Webhook | `node scripts/cli.ts delete-webhook config.json` |
+| 操作 | 网页端 | 命令行 |
+| --- | --- | --- |
+| 升级 | 向连接的 GitHub 仓库推送更新后，Cloudflare 自动重新部署。fork 的仓库可以在 GitHub 上点 **Sync fork** 同步上游；部署按钮创建的是独立副本，需要自行合并上游更新 | `git pull && npm ci && npx wrangler deploy` |
+| 修改配置 | 控制台编辑 `CONFIG`，再打开 `/setup` 校验 | `npm run push-config -- config.json` |
+| 查看日志 | 控制台 **Worker → Logs** | `npm run logs` |
+| 重新设置 Webhook | 打开 `/setup` 提交 Bot Token | `npm run set-webhook -- config.json <Worker 地址>` |
+| 删除 Webhook | — | `node scripts/cli.ts delete-webhook config.json` |
 
 ## 开发
 

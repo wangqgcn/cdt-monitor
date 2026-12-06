@@ -3,6 +3,7 @@
  *
  *   scheduled (cron, every minute)  -> CdtMonitor.runTimers / runMonitor / runReport
  *   POST /telegram (Telegram webhook, secret header checked) -> CdtMonitor.handleUpdate
+ *   GET|POST /setup (browser setup: validate CONFIG, register the webhook); / redirects there
  *
  * All state and all work live in a single Durable Object instance ("main"), which serializes
  * control actions and keeps the Worker itself well under the free plan's 10 ms CPU limit.
@@ -17,8 +18,10 @@ import { createLogger } from './log.ts';
 import { runMonitor } from './monitor.ts';
 import { createNotifier, safeEqual, webhookSecret } from './notifier.ts';
 import { scheduledReport } from './report.ts';
+import { handleSetup, SETUP_PATH } from './setup.ts';
 import { Mutex, type Store } from './store.ts';
 import { runDueTimers } from './timers.ts';
+import { WEBHOOK_PATH } from './webhook.ts';
 
 export interface Env {
   MONITOR: DurableObjectNamespace<CdtMonitor>;
@@ -125,7 +128,9 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== '/telegram') return new Response('Not Found', { status: 404 });
+    if (url.pathname === SETUP_PATH) return handleSetup(request, env.CONFIG);
+    if (url.pathname === '/') return Response.redirect(new URL(SETUP_PATH, url).toString(), 302);
+    if (url.pathname !== WEBHOOK_PATH) return new Response('Not Found', { status: 404 });
     if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
     let cfg: Config;
     try {
