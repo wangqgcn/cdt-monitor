@@ -38,6 +38,9 @@ export interface Env {
 const OBJECT_NAME = 'apac';
 const LEGACY_OBJECT_NAME = 'main';
 const MIGRATED_KEY = 'migrated_from';
+const LEGACY_PURGED_KEY = 'legacy_purged';
+/** Wait this long after the migration before emptying the old object (lets a rollout finish). */
+const LEGACY_PURGE_DELAY_MS = 10 * 60_000;
 const NEXT_MONITOR_KEY = 'next_monitor';
 /** Cron fires at roughly :00 of each minute; tolerate jitter so a 120 s interval stays 120 s. */
 const SCHEDULE_SLACK_MS = 30_000;
@@ -53,6 +56,7 @@ function config(env: Env): Config {
 export class CdtMonitor extends DurableObject<Env> {
   private readonly actions = new Mutex();
   private readonly running = new Set<string>();
+  private legacyPurged = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -78,6 +82,31 @@ export class CdtMonitor extends DurableObject<Env> {
   /** All stored state, for the one-time move to the Asia-Pacific object. */
   async exportState(): Promise<Record<string, unknown>> {
     return Object.fromEntries(await this.ctx.storage.list());
+  }
+
+  /** Empty this (old) object's storage; an object without storage no longer exists. */
+  async purgeState(): Promise<void> {
+    if (this.ctx.id.equals(this.env.MONITOR.idFromName(OBJECT_NAME))) throw new Error('refusing to purge the live object');
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  /** Once the migration is safely in the past, delete the old object's copy of the state. */
+  private async purgeLegacyIfDue(): Promise<void> {
+    if (this.legacyPurged) return;
+    const storage = this.ctx.storage;
+    if ((await storage.get(LEGACY_PURGED_KEY)) !== undefined) {
+      this.legacyPurged = true;
+      return;
+    }
+    const migrated = await storage.get<{ at?: string }>(MIGRATED_KEY);
+    const at = Date.parse(migrated?.at ?? '');
+    if (!Number.isFinite(at) || Date.now() - at < LEGACY_PURGE_DELAY_MS) return;
+    const { MONITOR } = this.env;
+    await MONITOR.get(MONITOR.idFromName(LEGACY_OBJECT_NAME)).purgeState();
+    await storage.put(LEGACY_PURGED_KEY, { at: new Date().toISOString() });
+    this.legacyPurged = true;
+    console.info(`已删除旧对象 ${LEGACY_OBJECT_NAME} 的全部存储`);
   }
 
   private context(): Ctx {
@@ -115,6 +144,11 @@ export class CdtMonitor extends DurableObject<Env> {
 
   async runTimers(): Promise<void> {
     await this.exclusive('timers', runDueTimers);
+    try {
+      await this.purgeLegacyIfDue();
+    } catch (error) {
+      console.warn(`删除旧对象失败，下一分钟重试：${safeError(error)}`);
+    }
   }
 
   async runMonitor(force = false): Promise<void> {
