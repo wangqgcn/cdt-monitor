@@ -5,7 +5,7 @@
  *   POST /telegram (Telegram webhook, secret header checked) -> CdtMonitor.handleUpdate
  *   GET|POST /setup (browser setup: validate CONFIG, register the webhook); / redirects there
  *
- * All state and all work live in a single Durable Object instance ("main"), which serializes
+ * All state and all work live in a single Durable Object instance (OBJECT_NAME), which serializes
  * control actions and keeps the Worker itself well under the free plan's 10 ms CPU limit.
  */
 import { DurableObject } from 'cloudflare:workers';
@@ -30,6 +30,14 @@ export interface Env {
   CONFIG: string;
 }
 
+/**
+ * The single object holding all state, created in Asia-Pacific (close to Alibaba Cloud).
+ * Earlier versions used LEGACY_OBJECT_NAME without a location hint; an existing object never
+ * moves, so the new one copies the old one's state once, on first start.
+ */
+const OBJECT_NAME = 'apac';
+const LEGACY_OBJECT_NAME = 'main';
+const MIGRATED_KEY = 'migrated_from';
 const NEXT_MONITOR_KEY = 'next_monitor';
 /** Cron fires at roughly :00 of each minute; tolerate jitter so a 120 s interval stays 120 s. */
 const SCHEDULE_SLACK_MS = 30_000;
@@ -45,6 +53,32 @@ function config(env: Env): Config {
 export class CdtMonitor extends DurableObject<Env> {
   private readonly actions = new Mutex();
   private readonly running = new Set<string>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Nothing else runs until the state is in place: without the pause flags a patrol could
+    // start an instance that was stopped on purpose. A failure here is retried on the next event.
+    void ctx.blockConcurrencyWhile(() => this.migrateLegacyState());
+  }
+
+  private async migrateLegacyState(): Promise<void> {
+    const { MONITOR } = this.env;
+    if (!this.ctx.id.equals(MONITOR.idFromName(OBJECT_NAME))) return;
+    if ((await this.ctx.storage.get(MIGRATED_KEY)) !== undefined) return;
+    const legacy = MONITOR.get(MONITOR.idFromName(LEGACY_OBJECT_NAME));
+    const state = (await legacy.exportState()) as Record<string, unknown>;
+    // The old object is left untouched: a Worker version still rolling out may use it briefly.
+    await this.ctx.storage.put({
+      ...state,
+      [MIGRATED_KEY]: { from: LEGACY_OBJECT_NAME, at: new Date().toISOString(), keys: Object.keys(state).sort() },
+    });
+    console.info(`已从旧对象迁移状态：${Object.keys(state).length} 项`);
+  }
+
+  /** All stored state, for the one-time move to the Asia-Pacific object. */
+  async exportState(): Promise<Record<string, unknown>> {
+    return Object.fromEntries(await this.ctx.storage.list());
+  }
 
   private context(): Ctx {
     const cfg = config(this.env);
@@ -121,12 +155,9 @@ export class CdtMonitor extends DurableObject<Env> {
   }
 }
 
-/**
- * The single object holding all state. The location hint only matters when the object is first
- * created: Asia-Pacific keeps it close to Alibaba Cloud. An existing object never moves.
- */
+/** The location hint only matters when the object is first created. */
 function stub(env: Env) {
-  return env.MONITOR.get(env.MONITOR.idFromName('main'), { locationHint: 'apac' });
+  return env.MONITOR.get(env.MONITOR.idFromName(OBJECT_NAME), { locationHint: 'apac' });
 }
 
 export default {
