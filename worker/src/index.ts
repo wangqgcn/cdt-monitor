@@ -1,0 +1,156 @@
+/**
+ * Worker entry point.
+ *
+ *   scheduled (cron, every minute)  -> CdtMonitor.runTimers / runMonitor / runReport
+ *   POST /telegram (Telegram webhook, secret header checked) -> CdtMonitor.handleUpdate
+ *
+ * All state and all work live in a single Durable Object instance ("main"), which serializes
+ * control actions and keeps the Worker itself well under the free plan's 10 ms CPU limit.
+ */
+import { DurableObject } from 'cloudflare:workers';
+import { createCloud } from './aliyun.ts';
+import { type TgUpdate, handleUpdate, UPDATE_KEY } from './bot.ts';
+import { botId, type Config, loadConfig } from './config.ts';
+import type { Ctx } from './context.ts';
+import { safeError } from './errors.ts';
+import { createLogger } from './log.ts';
+import { runMonitor } from './monitor.ts';
+import { createNotifier, safeEqual, webhookSecret } from './notifier.ts';
+import { scheduledReport } from './report.ts';
+import { Mutex, type Store } from './store.ts';
+import { runDueTimers } from './timers.ts';
+
+export interface Env {
+  MONITOR: DurableObjectNamespace<CdtMonitor>;
+  /** config.json contents, uploaded with `npm run push-config -- config.json`. */
+  CONFIG: string;
+}
+
+const NEXT_MONITOR_KEY = 'next_monitor';
+/** Cron fires at roughly :00 of each minute; tolerate jitter so a 120 s interval stays 120 s. */
+const SCHEDULE_SLACK_MS = 30_000;
+const MAX_BODY_BYTES = 1 << 20;
+
+let cachedConfig: { text: string; cfg: Config } | undefined;
+
+function config(env: Env): Config {
+  if (cachedConfig?.text !== env.CONFIG) cachedConfig = { text: env.CONFIG, cfg: loadConfig(env.CONFIG) };
+  return cachedConfig.cfg;
+}
+
+export class CdtMonitor extends DurableObject<Env> {
+  private readonly actions = new Mutex();
+  private readonly running = new Set<string>();
+
+  private context(): Ctx {
+    const cfg = config(this.env);
+    const log = createLogger(cfg.settings.logLevel);
+    const storage = this.ctx.storage;
+    const store: Store = {
+      get: (key) => storage.get(key),
+      put: (key, value) => storage.put(key, value),
+      delete: async (key) => { await storage.delete(key); },
+    };
+    return {
+      cfg, store, log, actions: this.actions,
+      cloud: createCloud(),
+      notifier: createNotifier(cfg, log),
+      now: () => Date.now(),
+    };
+  }
+
+  /** Run job unless the previous run of the same job is still going. */
+  private async exclusive(name: string, job: (ctx: Ctx) => Promise<void>): Promise<void> {
+    if (this.running.has(name)) {
+      console.info(`${name} 上一轮仍在执行，跳过`);
+      return;
+    }
+    this.running.add(name);
+    try {
+      await job(this.context());
+    } catch (error) {
+      console.error(`${name} 执行失败：${safeError(error)}`);
+    } finally {
+      this.running.delete(name);
+    }
+  }
+
+  async runTimers(): Promise<void> {
+    await this.exclusive('timers', runDueTimers);
+  }
+
+  async runMonitor(force = false): Promise<void> {
+    await this.exclusive('monitor', async (ctx) => {
+      const now = ctx.now();
+      const next = await ctx.store.get<number>(NEXT_MONITOR_KEY);
+      if (!force && typeof next === 'number' && now + SCHEDULE_SLACK_MS < next) return;
+      // Book the next run first, so a failing patrol is not retried every minute.
+      await ctx.store.put(NEXT_MONITOR_KEY, now + ctx.cfg.settings.monitorIntervalSeconds * 1000);
+      await runMonitor(ctx);
+    });
+  }
+
+  async runReport(): Promise<void> {
+    await this.exclusive('report', (ctx) => scheduledReport(ctx));
+  }
+
+  async handleUpdate(update: TgUpdate): Promise<void> {
+    try {
+      const ctx = this.context();
+      // Persist the update id first: a redelivered update never replays a power command.
+      // (Storage calls hold the input gate, so this read-then-write cannot interleave.)
+      const id = update.update_id;
+      if (typeof id !== 'number') return;
+      const bot = botId(ctx.cfg);
+      const last = await ctx.store.get<{ bot: string; id: number }>(UPDATE_KEY);
+      if (last?.bot === bot && id <= last.id) return;
+      await ctx.store.put(UPDATE_KEY, { bot, id });
+      await handleUpdate(ctx, update);
+    } catch (error) {
+      console.error(`处理 Telegram 更新失败：${safeError(error)}`);
+    }
+  }
+}
+
+function stub(env: Env) {
+  return env.MONITOR.get(env.MONITOR.idFromName('main'));
+}
+
+export default {
+  async scheduled(_controller, env, ctx) {
+    const monitor = stub(env);
+    // Separate calls: each Durable Object request gets its own subrequest budget.
+    ctx.waitUntil(Promise.allSettled([monitor.runTimers(), monitor.runMonitor(), monitor.runReport()]));
+  },
+
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname !== '/telegram') return new Response('Not Found', { status: 404 });
+    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+    let cfg: Config;
+    try {
+      cfg = config(env);
+    } catch (error) {
+      console.error(`配置无效：${safeError(error)}`);
+      return new Response('Service Unavailable', { status: 503 });
+    }
+    const given = request.headers.get('X-Telegram-Bot-Api-Secret-Token') ?? '';
+    if (!safeEqual(given, await webhookSecret(cfg.botToken))) return new Response('Forbidden', { status: 403 });
+    const body = await request.text();
+    if (body.length > MAX_BODY_BYTES) return new Response('Payload Too Large', { status: 413 });
+    let update: TgUpdate;
+    try {
+      update = JSON.parse(body) as TgUpdate;
+    } catch {
+      return new Response('Bad Request', { status: 400 });
+    }
+    // Always 200 once accepted: Telegram would otherwise redeliver, and the update id is
+    // already recorded, so a retry could only be dropped anyway.
+    try {
+      await stub(env).handleUpdate(update);
+    } catch (error) {
+      console.error(`处理 Telegram 更新失败：${safeError(error)}`);
+    }
+    return new Response('ok');
+  },
+} satisfies ExportedHandler<Env>;

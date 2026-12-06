@@ -2,6 +2,8 @@
 
 阿里云 ECS + CDT 流量监控 Bot：按地域统计 CDT 公网流量，超过阈值自动关机、低于阈值自动开机，每日推送状态和账单，并可通过 Telegram 远程控制实例。
 
+> 不想维护服务器？可以部署到 Cloudflare Workers（免费计划即可），见 [worker/README.md](worker/README.md)。
+
 ## 部署
 
 在服务器上以 root 执行：

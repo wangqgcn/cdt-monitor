@@ -1,0 +1,27 @@
+{
+  "name": "cdt-monitor-worker",
+  "version": "2.0.0",
+  "private": true,
+  "description": "阿里云 ECS + CDT 流量监控 Bot（Cloudflare Workers + Durable Objects 版）",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "node scripts/cli.ts check",
+    "push-config": "node scripts/cli.ts push-config",
+    "set-webhook": "node scripts/cli.ts set-webhook",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --test-scheduled",
+    "logs": "wrangler tail",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cdt-monitor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // 每分钟触发一次：执行到期的定时计划、按 settings.monitor_interval_seconds 巡检、日报。
+  "triggers": { "crons": ["* * * * *"] },
+  "durable_objects": {
+    "bindings": [{ "name": "MONITOR", "class_name": "CdtMonitor" }]
+  },
+  // 免费计划只能使用 SQLite 存储的 Durable Object。
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CdtMonitor"] }],
+  "observability": { "enabled": true },
+  // 只有 /telegram 这一个入口，关闭预览地址。
+  "preview_urls": false
+  // 配置通过 secret 提供：npm run push-config -- config.json
+}
