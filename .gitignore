@@ -1,18 +1,15 @@
-# 部署目录：config.json 含 AccessKey 和 Bot Token，绝不能提交
+# config.json 含 AccessKey 和 Bot Token，绝不能提交
+config.json
 config/
-data/
-.env
+.dev.vars*
 
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-.pytest_cache/
-build/
+# Node / Wrangler
+node_modules/
+.wrangler/
 dist/
 
-# IDE / OS
+# 本地环境 / IDE / OS
+.venv/
 .idea/
 .vscode/
 .DS_Store

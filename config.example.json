@@ -1,9 +1,11 @@
 {
-  "_comment": "以下划线开头的字段是注释，会被忽略。复制为 config/config.json 后按实际情况修改。",
+  "_comment": "以下划线开头的字段是注释，会被忽略。复制为 config.json 后按实际情况修改，再执行 npm run push-config -- config.json 上传。",
   "telegram": {
     "bot_token": "123456789:REPLACE_WITH_YOUR_BOT_TOKEN",
     "chat_id": -1001234567890,
-    "admin_users": [123456789]
+    "admin_users": [
+      123456789
+    ]
   },
   "bark": {
     "url": ""

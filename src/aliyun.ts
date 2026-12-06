@@ -17,7 +17,7 @@ const RETRY_DELAY_MS = 1_000;
 const HEADERS = {
   'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
   Accept: 'application/json',
-  'User-Agent': 'cdt-monitor-worker/2.0.0',
+  'User-Agent': 'cdt-monitor/2.0.0',
 };
 
 type Json = Record<string, unknown>;
